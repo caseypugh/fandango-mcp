@@ -47,6 +47,7 @@ const movieSchema = z
     id: stringOrNumberSchema.optional(),
     title: z.string().optional(),
     name: z.string().optional(),
+    runtime: z.union([z.number(), z.string()]).nullish(),
     variants: z.array(variantSchema).optional().default([]),
   })
   .passthrough();
@@ -65,6 +66,7 @@ const theaterSchema = z
     state: z.string().optional(),
     zip: z.string().optional(),
     chainCode: z.string().optional(),
+    hasReservedSeating: z.boolean().nullish(),
     variants: z.array(variantSchema).optional().default([]),
   })
   .passthrough();
@@ -110,6 +112,17 @@ const movieShowtimeGroupingsSchema = z
   })
   .passthrough();
 
+const nearbyTheatersSchema = z
+  .object({
+    error: z.unknown().optional(),
+    theaters: z
+      .array(theaterSchema.extend({ movies: z.array(movieSchema).optional().default([]) }))
+      .optional()
+      .default([]),
+    pagination: z.object({ totalPages: z.number().optional() }).passthrough().optional(),
+  })
+  .passthrough();
+
 const rawSeatSchema = z
   .object({
     id: stringOrNumberSchema.optional(),
@@ -119,6 +132,8 @@ const rawSeatSchema = z
     type: z.string().optional(),
     x: z.union([z.number(), z.string()]).optional(),
     y: z.union([z.number(), z.string()]).optional(),
+    leftNeighbor: z.string().nullish(),
+    rightNeighbor: z.string().nullish(),
     attributes: z.unknown().optional(),
   })
   .passthrough();
@@ -189,6 +204,8 @@ export interface NormalizedTheater {
   state?: string;
   zip?: string;
   chainCode?: string;
+  /** false when the theater sells general admission (first come, first served). */
+  hasReservedSeating?: boolean;
 }
 
 export interface NormalizedShowtime {
@@ -208,6 +225,7 @@ export interface NormalizedShowtime {
 export interface NormalizedMovie {
   id?: string;
   title: string;
+  runtimeMinutes?: number;
   showtimes: NormalizedShowtime[];
 }
 
@@ -224,6 +242,11 @@ export interface NormalizedMovieGroupings {
   theaters: Array<NormalizedTheater & { showtimes: NormalizedShowtime[] }>;
 }
 
+export interface NormalizedNearbyTheaters {
+  totalPages?: number;
+  theaters: Array<NormalizedTheater & { movies: Array<{ id: string; title: string; runtimeMinutes?: number }> }>;
+}
+
 export interface NormalizedSeat {
   id: string;
   row: string;
@@ -233,6 +256,8 @@ export interface NormalizedSeat {
   isWheelchair: boolean;
   x?: number;
   y?: number;
+  /** Ids of the seats directly beside this one, when Fandango says. An aisle breaks the chain. */
+  neighborIds?: string[];
 }
 
 export interface NormalizedSeatMap {
@@ -333,7 +358,13 @@ function normalizeTheater(theater: RawTheater): NormalizedTheater {
     ...(theater.state === undefined ? {} : { state: theater.state }),
     ...(theater.zip === undefined ? {} : { zip: theater.zip }),
     ...(theater.chainCode === undefined ? {} : { chainCode: theater.chainCode }),
+    ...(typeof theater.hasReservedSeating === "boolean" ? { hasReservedSeating: theater.hasReservedSeating } : {}),
   };
+}
+
+function runtimeMinutes(movie: RawMovie): number | undefined {
+  const runtime = toNumber(movie.runtime ?? undefined);
+  return runtime !== undefined && runtime > 0 ? runtime : undefined;
 }
 
 function formatNamesForShowtime(
@@ -450,6 +481,7 @@ export function normalizeTheaterShowtimes(
       return {
         ...(movie.id === undefined ? {} : { id: String(movie.id) }),
         title: movie.title ?? movie.name ?? String(movie.id ?? "Unknown movie"),
+        ...(runtimeMinutes(movie) === undefined ? {} : { runtimeMinutes: runtimeMinutes(movie) as number }),
         showtimes,
       };
     })
@@ -484,6 +516,30 @@ export function normalizeMovieShowtimeGroupings(
     date: filters.date,
     ...(filters.movieId === undefined ? {} : { movieId: filters.movieId }),
     hasShowtimes: parsed.hasShowtimes,
+    theaters,
+  };
+}
+
+export function normalizeNearbyTheaters(data: unknown): NormalizedNearbyTheaters {
+  const parsed = parseWithSchema(nearbyTheatersSchema, data, "nearby theaters");
+  if (parsed.error !== undefined && parsed.theaters.length === 0) {
+    throw new FandangoError("UPSTREAM_HTTP_ERROR", "Fandango could not list theaters for that location", {
+      error: parsed.error,
+    });
+  }
+
+  const theaters = parsed.theaters.map((rawTheater) => ({
+    ...normalizeTheater(rawTheater),
+    movies: rawTheater.movies.flatMap((movie) => {
+      const id = toId(movie.id);
+      if (id === undefined) return [];
+      const runtime = runtimeMinutes(movie);
+      return [{ id, title: movie.title ?? movie.name ?? id, ...(runtime === undefined ? {} : { runtimeMinutes: runtime }) }];
+    }),
+  }));
+
+  return {
+    ...(parsed.pagination?.totalPages === undefined ? {} : { totalPages: parsed.pagination.totalPages }),
     theaters,
   };
 }
@@ -531,6 +587,9 @@ export function normalizeSeatMap(data: unknown): NormalizedSeatMap {
       const isAvailable = status === "A";
       const x = toNumber(seat.x);
       const y = toNumber(seat.y);
+      const neighborIds = [seat.leftNeighbor, seat.rightNeighbor].filter(
+        (neighbor): neighbor is string => typeof neighbor === "string" && neighbor !== "",
+      );
 
       return {
         id,
@@ -541,6 +600,7 @@ export function normalizeSeatMap(data: unknown): NormalizedSeatMap {
         isWheelchair: seatIsWheelchair(seat),
         ...(x === undefined ? {} : { x }),
         ...(y === undefined ? {} : { y }),
+        ...(neighborIds.length === 0 ? {} : { neighborIds }),
       };
     })
     .sort((a, b) => {
@@ -687,7 +747,7 @@ export function renderSeatMap(
   const options = renderOptions(styleOrOptions);
   const seatsByRow = groupSeatsByRow(seatMap.seats);
   const rows = [...seatsByRow.keys()].sort(naturalCompare);
-  const rowLabelWidth = Math.max(1, ...rows.map((row) => row.length));
+  const rowLabelWidth = Math.max(options.includeColumnLabels ? "cols".length : 1, ...rows.map((row) => row.length));
   const allColumns = seatMap.seats.map((seat) => seat.column);
   const minColumn = allColumns.length === 0 ? 1 : Math.min(...allColumns);
   const maxColumn = allColumns.length === 0 ? 1 : Math.max(...allColumns);

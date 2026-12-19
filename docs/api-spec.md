@@ -2,6 +2,20 @@
 
 Observed read-only endpoints:
 
+## Theaters Near a ZIP Code
+
+```http
+GET https://www.fandango.com/napi/theaterswithshowtimes
+```
+
+Useful query params:
+
+- `zipCode=94103` (lat/long is not accepted here)
+- optional `date=2026-07-18`
+- optional `limit` (default 10) and `page`
+
+Returns `theaters[]`, nearest first, each with its `movies[]` (id and title), plus `pagination.totalPages`. The MCP uses it to look up theater ids and movie ids.
+
 ## Movie Showtimes Across Nearby Theaters
 
 ```http

@@ -14,8 +14,23 @@ export interface FandangoConfig {
   request: { timeoutMs: number };
 }
 
+/**
+ * Claude Desktop passes optional bundle settings the user left blank as an
+ * empty string, or as the unsubstituted "${user_config.x}" placeholder. Treat
+ * both as "not set" so the defaults apply.
+ */
+function settingOrUndefined(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed || /^\$\{[^}]*\}$/.test(trimmed)) return undefined;
+  return trimmed;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): FandangoConfig {
-  const parsed = envSchema.safeParse(env);
+  const parsed = envSchema.safeParse({
+    FANDANGO_BASE_URL: settingOrUndefined(env.FANDANGO_BASE_URL),
+    FANDANGO_USER_AGENT: settingOrUndefined(env.FANDANGO_USER_AGENT),
+    FANDANGO_REQUEST_TIMEOUT_MS: settingOrUndefined(env.FANDANGO_REQUEST_TIMEOUT_MS),
+  });
 
   if (!parsed.success) {
     const message = parsed.error.issues

@@ -3,11 +3,13 @@ import { FANDANGO_ORIGIN } from "../meta.js";
 import { FandangoError } from "./errors.js";
 import {
   normalizeMovieShowtimeGroupings,
+  normalizeNearbyTheaters,
   normalizeSeatMap,
   normalizeTheaterCalendar,
   normalizeTheaterShowtimes,
   type MovieGroupingFilters,
   type NormalizedMovieGroupings,
+  type NormalizedNearbyTheaters,
   type NormalizedSeatMap,
   type NormalizedTheaterCalendar,
   type NormalizedTheaterShowtimes,
@@ -35,6 +37,13 @@ export interface TheaterCalendarQuery {
   startDate?: string | undefined;
 }
 
+export interface NearbyTheatersQuery {
+  zip: string;
+  date?: string | undefined;
+  page?: number | undefined;
+  limit?: number | undefined;
+}
+
 export interface FandangoClientResult<T> {
   fetchedAt: string;
   query: object;
@@ -49,6 +58,8 @@ const ALLOWED_PATH_PREFIXES = [
   "/napi/theaterCalendar/",
   "/napi/seatMap/",
 ] as const;
+
+const ALLOWED_EXACT_PATHS = new Set(["/napi/theaterswithshowtimes"]);
 
 const FORBIDDEN_HOSTS = new Set(["tickets.fandango.com"]);
 const FORBIDDEN_PATH_PARTS = [
@@ -105,7 +116,10 @@ export function assertAllowedFandangoRequest(method: string, url: URL): void {
     });
   }
 
-  if (!ALLOWED_PATH_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))) {
+  if (
+    !ALLOWED_EXACT_PATHS.has(url.pathname) &&
+    !ALLOWED_PATH_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))
+  ) {
     throw new FandangoError("FORBIDDEN_ENDPOINT", "Fandango MCP only permits observed read-only napi endpoints", {
       path: url.pathname,
     });
@@ -118,8 +132,20 @@ export class FandangoClient {
   private readonly timeoutMs: number;
   private readonly fetchImpl: FetchLike;
   private readonly now: () => Date;
+  private readonly cacheTtlMs: number;
+  private readonly cache = new Map<string, { at: number; body: Promise<unknown> }>();
 
-  constructor(config: FandangoConfig, fetchImpl: FetchLike = fetch, now: () => Date = () => new Date()) {
+  /**
+   * cacheTtlMs: identical requests inside this window share one fetch, so a
+   * search across many theaters does not ask Fandango for the same page twice.
+   */
+  constructor(
+    config: FandangoConfig,
+    fetchImpl: FetchLike = fetch,
+    now: () => Date = () => new Date(),
+    cacheTtlMs = 45_000,
+  ) {
+    this.cacheTtlMs = cacheTtlMs;
     this.baseUrl = config.baseUrl;
     this.userAgent = config.userAgent;
     this.timeoutMs = config.request.timeoutMs;
@@ -156,6 +182,21 @@ export class FandangoClient {
         ...locationQuery,
       },
       data: normalizeMovieShowtimeGroupings(raw, query),
+    };
+  }
+
+  async nearbyTheaters(query: NearbyTheatersQuery): Promise<FandangoClientResult<NormalizedNearbyTheaters>> {
+    const raw = await this.fetchJson("/napi/theaterswithshowtimes", {
+      zipCode: query.zip,
+      date: query.date,
+      page: query.page,
+      limit: query.limit,
+    });
+
+    return {
+      fetchedAt: this.now().toISOString(),
+      query,
+      data: normalizeNearbyTheaters(raw),
     };
   }
 
@@ -196,13 +237,29 @@ export class FandangoClient {
     };
   }
 
-  private async fetchJson(
-    path: string,
-    query: Record<string, QueryValue> = {},
-    referer?: string,
-  ): Promise<unknown> {
+  private fetchJson(path: string, query: Record<string, QueryValue> = {}, referer?: string): Promise<unknown> {
     const url = buildFandangoUrl(this.baseUrl, path, query);
     assertAllowedFandangoRequest("GET", url);
+    if (this.cacheTtlMs <= 0) return this.fetchUncached(url, referer);
+
+    const key = url.toString();
+    const at = this.now().getTime();
+    const cached = this.cache.get(key);
+    if (cached !== undefined && at - cached.at < this.cacheTtlMs) return cached.body;
+
+    for (const [staleKey, entry] of this.cache) {
+      if (at - entry.at >= this.cacheTtlMs) this.cache.delete(staleKey);
+    }
+    const body = this.fetchUncached(url, referer);
+    this.cache.set(key, { at, body });
+    // A failed request must not be replayed from the cache.
+    body.catch(() => {
+      if (this.cache.get(key)?.body === body) this.cache.delete(key);
+    });
+    return body;
+  }
+
+  private async fetchUncached(url: URL, referer?: string): Promise<unknown> {
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs);

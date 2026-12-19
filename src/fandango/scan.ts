@@ -1,4 +1,5 @@
 import type { FandangoClientResult, MovieShowtimesQuery } from "./client.js";
+import { DEFAULT_MAX_THEATERS, selectTheaters } from "./select.js";
 import {
   summarizeOpenSeatGroups,
   type NormalizedMovieGroupings,
@@ -21,6 +22,9 @@ export interface ScanMovieAvailabilityOptions {
   lat?: number | undefined;
   long?: number | undefined;
   format?: string | undefined;
+  theaterIds?: string[] | undefined;
+  maxTheaters?: number | undefined;
+  maxDistanceMiles?: number | undefined;
   includeSeatCounts?: boolean | undefined;
   includeSeatDetails?: boolean | undefined;
   maxSeatMapFetches?: number | undefined;
@@ -47,6 +51,7 @@ export interface ScannedDate {
   fetchedAt: string;
   hasShowtimes: boolean;
   theaterCount: number;
+  omittedTheaterCount: number;
   theaters: ScannedTheater[];
 }
 
@@ -57,6 +62,7 @@ export interface BestAvailability {
   displayTime: string;
   showDate?: string;
   startsAtLocal?: string;
+  formats: string[];
   seats: SeatCounts;
   bestOpenGroup?: OpenSeatGroup;
   openGroups: OpenSeatGroup[];
@@ -72,6 +78,9 @@ export interface ScanMovieAvailabilityResult {
     lat?: number | undefined;
     long?: number | undefined;
     format?: string | undefined;
+    theaterIds?: string[] | undefined;
+    maxTheaters: number;
+    maxDistanceMiles?: number | undefined;
     includeSeatCounts: boolean;
     includeSeatDetails: boolean;
     maxSeatMapFetches: number;
@@ -108,8 +117,9 @@ export async function scanMovieAvailability(
       format: options.format,
     });
 
+    const selection = selectTheaters(dayResult.data.theaters, options);
     const theaters: ScannedTheater[] = [];
-    for (const theater of dayResult.data.theaters) {
+    for (const theater of selection.theaters) {
       const showtimes: ScannedShowtime[] = [];
 
       for (const showtime of theater.showtimes) {
@@ -143,6 +153,7 @@ export async function scanMovieAvailability(
           displayTime: showtime.date,
           ...(showtime.showDate === undefined ? {} : { showDate: showtime.showDate }),
           ...(showtime.startsAtLocal === undefined ? {} : { startsAtLocal: showtime.startsAtLocal }),
+          formats: showtime.formats,
           seats: counts,
           ...(openGroups[0] === undefined ? {} : { bestOpenGroup: openGroups[0] }),
           openGroups,
@@ -157,6 +168,7 @@ export async function scanMovieAvailability(
       fetchedAt: dayResult.fetchedAt,
       hasShowtimes: dayResult.data.hasShowtimes,
       theaterCount: theaters.length,
+      omittedTheaterCount: selection.omittedCount,
       theaters,
     });
   }
@@ -171,6 +183,9 @@ export async function scanMovieAvailability(
       lat: options.lat,
       long: options.long,
       format: options.format,
+      theaterIds: options.theaterIds,
+      maxTheaters: options.maxTheaters ?? DEFAULT_MAX_THEATERS,
+      maxDistanceMiles: options.maxDistanceMiles,
       includeSeatCounts: options.includeSeatCounts ?? false,
       includeSeatDetails: options.includeSeatDetails ?? false,
       maxSeatMapFetches,

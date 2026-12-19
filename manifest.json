@@ -4,9 +4,13 @@
   "display_name": "Fandango Availability MCP",
   "version": "0.1.0",
   "description": "Read-only MCP server for Fandango movie showtimes and seat availability.",
-  "long_description": "Local, read-only MCP server for Fandango built from observed web traffic. It searches movie showtimes across nearby theaters, reads theater calendars and theater-specific showtimes, fetches seat availability by showtimeHashCode, and renders terminal-friendly seat maps. It never buys, reserves, holds, validates, favorites, or checks out tickets.",
+  "long_description": "Local, read-only MCP server for Fandango built from observed web traffic. It lists nearby theaters and their movies, searches movie showtimes across nearby theaters, reads theater calendars and theater-specific showtimes, fetches seat availability by showtimeHashCode, and renders terminal-friendly seat maps. It never buys, reserves, holds, validates, favorites, or checks out tickets.",
   "author": {
     "name": "Andrew Finke"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/atfinke/fandango-mcp"
   },
   "server": {
     "type": "node",
@@ -20,6 +24,8 @@
     }
   },
   "tools": [
+    { "name": "fandango_find_showings", "description": "Search every theater within a radius for showings in a time window, with a plain verdict on whether the party can sit together away from the front." },
+    { "name": "fandango_nearby_theaters", "description": "List theaters near a ZIP code with the movies each is showing, to look up theater and movie ids." },
     { "name": "fandango_movie_showtimes", "description": "Find one movie's showtimes across nearby theaters for one date." },
     { "name": "fandango_theater_showtimes", "description": "Find one theater's movie showtimes for one date." },
     { "name": "fandango_theater_calendar", "description": "Read which dates currently have showtimes for one theater." },
@@ -36,7 +42,7 @@
     "user_agent": {
       "type": "string",
       "title": "User-Agent",
-      "description": "Optional browser User-Agent override matching captured Fandango traffic.",
+      "description": "Optional browser User-Agent override. Leave blank to use the built-in default.",
       "required": false
     }
   }
