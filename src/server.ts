@@ -4,9 +4,9 @@ import { APP_NAME, APP_VERSION } from "./meta.js";
 import type { FandangoClient } from "./fandango/client.js";
 import { registerTools } from "./tools/index.js";
 
-const INSTRUCTIONS = `Read-only Fandango movie showtimes and seat availability from observed web traffic.
+const INSTRUCTIONS = `Read-only Fandango showtimes and seat availability. For "what can we see and are there good seats", call fandango_find_showings: it searches every theater within a radius for a time window and returns a plain seat verdict per showing. It cannot buy, hold or reserve tickets; give the user the seatChartUrl and let them buy. The server stores nothing about the user, so pass party size, time window, radius, theaters and movie choices on every call.
 
-Planning a night out: use fandango_find_showings. Before the first call, make sure you know (ask the user, or use what you already know about them): how many seats they need together, the earliest they can start, the latest start or the time they want the movie to end, how far they will travel, any theaters to always include, and movies they have ruled in or out. This server stores nothing about the user, so pass those on every call. Call it once with checkSeats false to list what is playing, let the user rule movies out, then call it again to judge seats. Report verdicts in plain words without seat or row labels, and give the seatChartUrl so the user can look and buy for themselves.
+Before the first fandango_find_showings call, make sure you know (ask the user, or use what you already know about them): how many seats they need together, the earliest they can start, the latest start or the time they want the movie to end, how far they will travel, any theaters to always include, and movies they have ruled in or out. Call it once with checkSeats false to list what is playing, let the user rule movies out, then call it again to judge seats. Report verdicts in plain words without seat or row labels.
 
 Lower-level tools:
 1. fandango_nearby_theaters lists theater ids near a ZIP code and the movie ids each is showing.
